@@ -16,29 +16,41 @@ parser.add_argument(
 args = vars(parser.parse_args())
 
 
+CHASSIS_PATHS = {
+    "Dell": "/redfish/v1/Chassis/System.Embedded.1",
+    "HPE": "/redfish/v1/Chassis/1",
+}
+
+
+def get_model(oem: str, ip_add: str, username: str, password: str) -> str:
+    path = CHASSIS_PATHS.get(oem)
+    if path is None:
+        return "Not specified"
+    resp = requests.get(
+        "https://%s%s" % (ip_add, path),
+        verify=False,
+        auth=(username, password),
+    )
+    return resp.json().get("Model", "Not specified")
+
+
 def discovery(ip_add, username_server, password_server):
     print("Starting the discovery on %s..." % ip_add)
     resp = requests.get(
-        "http://%s/redfish/v1" % ip_add,
+        "https://%s/redfish/v1" % ip_add,
         verify=False,
         auth=(username_server, password_server),
     )
     if resp.status_code != 200:
         print("Error: %s" % resp.status_code)
+        print(resp.reason)
         return
     discoverydata = resp.json()
     oem = discoverydata.get("Vendor")
-    # The one below to get the service tag could also be done with the following line: .get("ServiceIdentification") - prob oem saftey.
-    servicetag = discoverydata.get("Oem").get(oem).get("ServiceTag")
-    chassis_get = requests.get(
-        "http://%s/redfish/v1/Chassis/System.Embedded.1" % url,
-        verify=False,
-        auth=(username_server, password_server),
-    )
-    chasismodel = chassis_get.json()
-    print("Chassis Model: %s" % chasismodel.get("Model"))
+    chassis = get_model(oem, ip_add, username_server, password_server)
+    print("Chassis Model: %s" % chassis)
     print("Oem: %s" % oem)
-    print("ServiceTag: %s" % servicetag)
+    # print("ServiceTag: %s" % servicetag)
 
     # print(json.dumps(resp.json(), indent=2))
 
