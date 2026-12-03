@@ -1,0 +1,5 @@
+# Runtime dependencies for rhmon
+# Install with: pip install -r requirements.txt
+redfish==3.4.2
+requests==2.34.2
+textual==8.2.8

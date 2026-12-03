@@ -1,0 +1,4 @@
+# Development tools (includes runtime deps)
+# Install with: pip install -r requirements-dev.txt
+-r requirements.txt
+textual-dev==1.8.0
