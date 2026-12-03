@@ -3,31 +3,47 @@ from redfish.rest.v1 import RestResponse
 from redfish.rest.v1 import HttpClient, RestResponse
 import requests
 import json
+import argparse
+
+parser = argparse.ArgumentParser(description="current state in testing mode.")
+parser.add_argument("-ip", help="iDRAC IP address", required=False)
+parser.add_argument("-u", help="iDRAC username", required=False)
+parser.add_argument(
+    "-p",
+    help="iDRAC password. If you do not pass in argument -p, script will prompt to enter user password which will not be echoed to the screen.",
+    required=False,
+)
+args = vars(parser.parse_args())
 
 
-def discovery(url):
-    print("Starting the discovery on %s..." % url)
-    resp = requests.get('http://%s/redfish/v1' % url)
+def discovery(ip_add, username_server, password_server):
+    print("Starting the discovery on %s..." % ip_add)
+    resp = requests.get(
+        "http://%s/redfish/v1" % ip_add,
+        verify=False,
+        auth=(username_server, password_server),
+    )
     if resp.status_code != 200:
         print("Error: %s" % resp.status_code)
         return
     discoverydata = resp.json()
-    oem = discoverydata.get('Vendor')
+    oem = discoverydata.get("Vendor")
     # The one below to get the service tag could also be done with the following line: .get("ServiceIdentification") - prob oem saftey.
-    servicetag = discoverydata.get('Oem').get(oem).get('ServiceTag')         
-    chassis_get = requests.get('http://%s/redfish/v1/Chassis/System.Embedded.1' % url)
+    servicetag = discoverydata.get("Oem").get(oem).get("ServiceTag")
+    chassis_get = requests.get(
+        "http://%s/redfish/v1/Chassis/System.Embedded.1" % url,
+        verify=False,
+        auth=(username_server, password_server),
+    )
     chasismodel = chassis_get.json()
-    print("Chassis Model: %s" % chasismodel.get('Model'))
+    print("Chassis Model: %s" % chasismodel.get("Model"))
     print("Oem: %s" % oem)
     print("ServiceTag: %s" % servicetag)
-    
-
-        
-
 
     # print(json.dumps(resp.json(), indent=2))
 
-def run ():
+
+def run():
     base_url = "127.0.0.1:8000"
     username = ""
     password = ""
@@ -40,17 +56,26 @@ def run ():
     # REDFISH_OBJ.login(auth="session")
     # response = REDFISH_OBJ.get("/redfish/v1/Systems/1/Systems/437XR1138R2")
     # print(response.headers)
-    response = requests.get('http://%s/redfish/v1/UpdateService/FirmwareInventory/' % base_url, auth=(username, password))
+    response = requests.get(
+        "http://%s/redfish/v1/UpdateService/FirmwareInventory/" % base_url,
+        auth=(username, password),
+    )
     test = response.json()
-    for i in test['Members']:
+    for i in test["Members"]:
         for j in i:
-            if j == '@odata.id':
-                response = requests.get('http://%s%s' % (base_url, i[j]), auth=(username, password))
+            if j == "@odata.id":
+                response = requests.get(
+                    "http://%s%s" % (base_url, i[j]), auth=(username, password)
+                )
                 test = response.json()
                 print(json.dumps(test, indent=2))
     # print(json.dumps(test, indent=2))
 
+
 if __name__ == "__main__":
     base_url = "127.0.0.1:8000"
-    discovery(base_url)
+    ip_add = args["ip"]
+    username_server = args["u"]
+    password_server = args["p"]
+    discovery(ip_add, username_server, password_server)
     # run()
