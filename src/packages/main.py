@@ -30,7 +30,7 @@ class ServerInfo(Static):
         yield Label(f"Chassis model: {self.info['model']}")
 
 
-class DiscoverServer(Static):
+class LoginScreen(Static):
     """Login form. Replaces itself with ServerInfo after a successful discovery."""
 
     def compose(self) -> ComposeResult:
@@ -73,7 +73,7 @@ class rfmon(App):
         """Create child widgets for the app."""
         yield Header()
         yield Footer()
-        yield DiscoverServer()
+        yield LoginScreen()
 
     def action_toggle_dark(self) -> None:
         """An action to toggle dark mode."""
