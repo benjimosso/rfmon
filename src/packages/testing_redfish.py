@@ -19,8 +19,8 @@ login_password = args["p"]
 
 server_inventory = ServerInventory.login(login_host, login_account, login_password)
 
-server_summary = server_inventory.get_summary()
-print(json.dumps(server_summary, indent=4, sort_keys=True))
+# server_summary = server_inventory.get_summary()
+# print(json.dumps(server_summary, indent=4, sort_keys=True))
 # memory = server_inventory.get_memory()
 # print(json.dumps(memory, indent=4, sort_keys=True))
 cpuinfo = server_inventory.get_cpus()

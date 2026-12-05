@@ -32,6 +32,7 @@ class ServerInventory:
         resp = self.client.get(path, None)
         if resp.status != 200:
             raise RedfishError(f"GET {path} returned {resp.status}")
+        print(path)
         return resp.dict
 
     def _first_member(self, path) -> str:
