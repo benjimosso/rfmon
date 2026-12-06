@@ -1,0 +1,43 @@
+/* Login screen */
+#login_form {
+    width: 60;
+    height: auto;
+    margin: 2 0 0 0;
+    padding: 1 2;
+    border: round $primary;
+    align-horizontal: center;
+}
+LoginScreen {
+    align-horizontal: center;
+}
+#login_title {
+    text-style: bold;
+    margin-bottom: 1;
+}
+#login_form Input {
+    margin-bottom: 1;
+}
+#discover_button {
+    width: 100%;
+}
+
+/* Main screen */
+#summary_bar {
+    height: 3;
+    padding: 1 2;
+    background: $boost;
+    text-style: bold;
+}
+#body {
+    height: 1fr;
+}
+#menu {
+    width: 20;
+    height: 1fr;
+    border: round $primary;
+}
+#content {
+    width: 1fr;
+    height: 1fr;
+    border: round $primary;
+}

@@ -23,8 +23,15 @@ server_inventory = ServerInventory.login(login_host, login_account, login_passwo
 # print(json.dumps(server_summary, indent=4, sort_keys=True))
 # memory = server_inventory.get_memory()
 # print(json.dumps(memory, indent=4, sort_keys=True))
+info = server_inventory.get_summary()
+print(info)   
 cpuinfo = server_inventory.get_cpus()
 print(cpuinfo[0].get("Model"))
+drives = server_inventory.get_drives()
+for d in drives:
+    print(d.get("PartNumber"))
+    print(d.get("Manufacturer"))
+    print(d.get("SerialNumber"))
 server_inventory.logout()
 
 

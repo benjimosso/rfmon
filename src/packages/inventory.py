@@ -24,15 +24,17 @@ class ServerInventory:
         return cls(client)
 
     def logout(self):
-        print("Logging out of Redfish session...")
         self.client.logout()
+
+    def refresh(self):
+        """Forget cached sections so the next get_* call hits the BMC again."""
+        self._cache.clear()
 
     # helpers
     def _get(self, path) -> dict:
         resp = self.client.get(path, None)
         if resp.status != 200:
             raise RedfishError(f"GET {path} returned {resp.status}")
-        print(path)
         return resp.dict
 
     def _first_member(self, path) -> str:
