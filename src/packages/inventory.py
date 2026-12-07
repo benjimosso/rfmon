@@ -1,9 +1,52 @@
 # inventory.py
+import json
+import re
+
 import redfish
+
+DELL = "dell"
+HPE = "hpe"
+UNKNOWN = "unknown"
 
 
 class RedfishError(Exception):
     pass
+
+
+def detect_vendor(*names) -> str:
+    """Map a Redfish Vendor / Manufacturer string to DELL, HPE or UNKNOWN."""
+    for name in names:
+        n = (name or "").lower()
+        if "dell" in n:
+            return DELL
+        if "hpe" in n or "hewlett" in n:
+            return HPE
+    return UNKNOWN
+
+
+_DELL_PN = re.compile(r"^[A-Z0-9]{6}$")
+
+
+def dell_part_number(value: str | None) -> str | None:
+    """Pull Dell's 6-character part number out of a PPID.
+
+    A Dell PPID is CC-PPPPPP-MMMMM-DDD-SSSS-RRR (country, part number,
+    manufacturer, date, sequence, revision), e.g.
+    "KR-0C2C58-SSW00-35I-04ER-A00" -> "0C2C58". Some components (NICs)
+    already report just the 6-character part number, which is returned as is.
+    """
+    if not value:
+        return None
+    v = value.strip().upper()
+    if _DELL_PN.match(v):
+        return v
+    parts = v.split("-")
+    if len(parts) >= 2 and _DELL_PN.match(parts[1]):
+        return parts[1]
+    compact = v.replace("-", "")
+    if len(compact) >= 20 and _DELL_PN.match(compact[2:8]):  # PPID without dashes
+        return compact[2:8]
+    return value  # not a PPID: leave it untouched
 
 
 class ServerInventory:
@@ -12,6 +55,10 @@ class ServerInventory:
     def __init__(self, client):
         self.client = client                 # the object from redfish.redfish_client()
         self.system_path = self._first_member("/redfish/v1/Systems")
+        self.vendor = detect_vendor(
+            self._get("/redfish/v1").get("Vendor"),
+            self._get(self.system_path).get("Manufacturer"),
+        )
         self._cache = {}
 
     @classmethod
@@ -52,7 +99,8 @@ class ServerInventory:
     def get_summary(self) -> dict:
         d = self._get(self.system_path)
         return {"brand": d.get("Manufacturer"), "model": d.get("Model"),
-                "serial": d.get("SerialNumber"), "service_tag": d.get("SKU")}
+                "serial": d.get("SerialNumber"), "service_tag": d.get("SKU"),
+                "vendor": self.vendor}
 
     def get_memory(self):
         return self._cached("memory", lambda: self._collection(f"{self.system_path}/Memory"))
@@ -65,5 +113,20 @@ class ServerInventory:
             drives = []
             for ctrl in self._collection(f"{self.system_path}/Storage"):
                 drives += [self._get(d["@odata.id"]) for d in ctrl.get("Drives", [])]
-            return drives
+            return [self._normalize_drive(self._normalize_drive_capacity(d)) for d in drives]
         return self._cached("drives", fetch)
+
+    # vendor normalization: each adds rfmon-derived keys and keeps the raw ones
+    def _normalize_drive(self, d: dict) -> dict:
+        raw = d.get("PartNumber")
+        d["VendorPartNumber"] = dell_part_number(raw) if self.vendor == DELL else raw
+        return d
+    #convert CapacityBytes to GB or TB for display purposes
+    def _normalize_drive_capacity(self, d: dict) -> dict:
+        capacity_bytes = d.get("CapacityBytes")
+        if capacity_bytes is not None:
+            if capacity_bytes >= 1_000_000_000_000:
+                d["Capacity"] = f"{capacity_bytes / 1_000_000_000_000:.2f} TB"
+            else:
+                d["Capacity"] = f"{capacity_bytes / 1_000_000_000:.2f} GB"
+        return d

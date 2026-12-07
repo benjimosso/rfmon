@@ -14,7 +14,8 @@ SECTIONS = {
     "cpu":    ("get_cpus",   [("Socket", "Socket"), ("Model", "Model"),
                               ("Cores", "TotalCores"), ("Threads", "TotalThreads")]),
     "drives": ("get_drives", [("Name", "Name"), ("Model", "Model"),
-                              ("Capacity", "CapacityBytes"), ("Type", "MediaType")]),
+                              ("Capacity", "Capacity"), ("Type", "MediaType"),
+                              ("Part #", "VendorPartNumber"), ("Serial #", "SerialNumber"), ("Firmware", "Revision")]),
 }
 
 MENU = [
