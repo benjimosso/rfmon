@@ -28,6 +28,7 @@ print(info)
 cpuinfo = server_inventory.get_cpus()
 print(cpuinfo[0].get("Model"))
 drives = server_inventory.get_drives()
+print(json.dumps(drives, indent=4, sort_keys=True))
 for d in drives:
     print(d.get("PartNumber"))
     print(d.get("Manufacturer"))
