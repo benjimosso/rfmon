@@ -130,3 +130,16 @@ class ServerInventory:
             else:
                 d["Capacity"] = f"{capacity_bytes / 1_000_000_000:.2f} GB"
         return d
+
+    def get_network_interfaces(self):
+        return self._cached("network_interfaces", lambda: self._collection(f"{self.system_path}/NetworkAdapters"))
+
+    def get_power_supplies(self):
+        def fetch():
+            power_path = self._first_member("/redfish/v1/Chassis")
+            print(f"System path for power supplies: {power_path}")
+            powers = []
+            for psu in self._get(f"{power_path}/Power#/PowerSupplies").get("PowerSupplies", []):
+                powers.append(psu)
+            return powers
+        return self._cached("power_supplies", fetch)

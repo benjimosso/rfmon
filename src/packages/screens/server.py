@@ -16,12 +16,18 @@ SECTIONS = {
     "drives": ("get_drives", [("Name", "Name"), ("Model", "Model"),
                               ("Capacity", "Capacity"), ("Type", "MediaType"),
                               ("Part #", "VendorPartNumber"), ("Serial #", "SerialNumber"), ("Firmware", "Revision")]),
+    "network_interfaces": ("get_network_interfaces", [ ("Model", "Model"),
+                                                       ("Part #", "PartNumber"), ("Serial #", "SerialNumber")]),
+    "power_supplies": ("get_power_supplies", [("Name", "Name"), ("Model", "Model"),
+                                               ("Part #", "PartNumber"), ("Serial #", "SerialNumber"), ("Type", "PowerSupplyType"), ("Capacity W", "PowerCapacityWatts")]),
 }
 
 MENU = [
     Option("Memory", id="memory"),
     Option("CPU", id="cpu"),
     Option("Drives", id="drives"),
+    Option("Network Int", id="network_interfaces"),
+    Option("Power Supplies", id="power_supplies"),
     None,  # separator
     Option("Refresh", id="refresh"),
     Option("Logout", id="logout"),
