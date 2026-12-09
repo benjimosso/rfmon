@@ -78,6 +78,14 @@ class ServerInventory:
         self._cache.clear()
 
     # helpers
+    def _get_system_generation(self) -> str:
+        vendor = self.vendor
+        if vendor == DELL:
+            return self._get(self.system_path).get("Oem", {}).get("Dell", {}).get("SystemGeneration")
+        # We will wait for HPE to implement this in the future, but for now we can return None
+        return ""
+    
+
     def _get(self, path) -> dict:
         resp = self.client.get(path, None)
         if resp.status != 200:
@@ -130,9 +138,16 @@ class ServerInventory:
             else:
                 d["Capacity"] = f"{capacity_bytes / 1_000_000_000:.2f} GB"
         return d
-
+    # I may have to also check on HP and handle Dell >= 14 differently, but for now this is a start
     def get_network_interfaces(self):
-        return self._cached("network_interfaces", lambda: self._collection(f"{self.system_path}/NetworkAdapters"))
+        system_generation = self._get_system_generation()
+        if self.vendor == DELL and system_generation and system_generation.startswith("14"):
+            # For Dell Generation 14 systems, the NetworkAdapters endpoint is under the system path
+            return self._cached("network_interfaces", lambda: self._collection(f"{self.system_path}/NetworkAdapters"))
+        else:
+            # For other systems, the NetworkAdapters endpoint may be under the chassis path
+            chassis_path = self._first_member("/redfish/v1/Chassis")
+            return self._cached("network_interfaces", lambda: self._collection(f"{chassis_path}/NetworkAdapters"))
 
     def get_power_supplies(self):
         def fetch():
@@ -143,3 +158,6 @@ class ServerInventory:
                 powers.append(psu)
             return powers
         return self._cached("power_supplies", fetch)
+
+    def get_raid_controllers(self):
+        return self._cached("raid_controllers", lambda: self._collection(f"{self.system_path}/Storage"))

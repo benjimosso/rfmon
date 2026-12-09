@@ -20,6 +20,8 @@ SECTIONS = {
                                                        ("Part #", "PartNumber"), ("Serial #", "SerialNumber")]),
     "power_supplies": ("get_power_supplies", [("Name", "Name"), ("Model", "Model"),
                                                ("Part #", "PartNumber"), ("Serial #", "SerialNumber"), ("Type", "PowerSupplyType"), ("Capacity W", "PowerCapacityWatts")]),
+    "raid_controllers": ("get_raid_controllers", [("Name", "Name"), ("Model", "Model"),
+                                                   ("Part #", "PartNumber"), ("Serial #", "SerialNumber")]),
 }
 
 MENU = [
@@ -28,6 +30,7 @@ MENU = [
     Option("Drives", id="drives"),
     Option("Network Int", id="network_interfaces"),
     Option("Power Supplies", id="power_supplies"),
+    Option("RAID Controllers", id="raid_controllers"),
     None,  # separator
     Option("Refresh", id="refresh"),
     Option("Logout", id="logout"),
