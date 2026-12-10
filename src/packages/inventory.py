@@ -55,6 +55,7 @@ class ServerInventory:
     def __init__(self, client):
         self.client = client                 # the object from redfish.redfish_client()
         self.system_path = self._first_member("/redfish/v1/Systems")
+        self.chassis_path = self._first_member("/redfish/v1/Chassis")
         self.vendor = detect_vendor(
             self._get("/redfish/v1").get("Vendor"),
             self._get(self.system_path).get("Manufacturer"),
@@ -104,11 +105,13 @@ class ServerInventory:
         return self._cache[key]
 
     # components
+    def get_power_state(self):
+        return self._get(self.chassis_path).get("PowerState")
     def get_summary(self) -> dict:
         d = self._get(self.system_path)
         return {"brand": d.get("Manufacturer"), "model": d.get("Model"),
                 "serial": d.get("SerialNumber"), "service_tag": d.get("SKU"),
-                "vendor": self.vendor}
+                "vendor": self.vendor, "power_state": self.get_power_state()}
 
     def get_memory(self):
         return self._cached("memory", lambda: self._collection(f"{self.system_path}/Memory"))
