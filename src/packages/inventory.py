@@ -85,8 +85,6 @@ class ServerInventory:
             return self._get(self.system_path).get("Oem", {}).get("Dell", {}).get("SystemGeneration")
         # We will wait for HPE to implement this in the future, but for now we can return None
         return ""
-    
-
     def _get(self, path) -> dict:
         resp = self.client.get(path, None)
         if resp.status != 200:
@@ -109,8 +107,15 @@ class ServerInventory:
         return self._get(self.chassis_path).get("PowerState")
     def get_summary(self) -> dict:
         d = self._get(self.system_path)
+        vendor = self.vendor
+        if vendor == DELL:
+            serial = d.get("SKU")
+        elif vendor == HPE:
+            serial = d.get("SerialNumber")
+        else:
+            serial = "No SN"
         return {"brand": d.get("Manufacturer"), "model": d.get("Model"),
-                "serial": d.get("SerialNumber"), "service_tag": d.get("SKU"),
+                "serial": serial,
                 "vendor": self.vendor, "power_state": self.get_power_state()}
 
     def get_memory(self):
@@ -155,7 +160,6 @@ class ServerInventory:
     def get_power_supplies(self):
         def fetch():
             power_path = self._first_member("/redfish/v1/Chassis")
-            print(f"System path for power supplies: {power_path}")
             powers = []
             for psu in self._get(f"{power_path}/Power#/PowerSupplies").get("PowerSupplies", []):
                 powers.append(psu)

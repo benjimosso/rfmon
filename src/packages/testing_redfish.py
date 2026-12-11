@@ -19,9 +19,9 @@ login_password = args["p"]
 
 server_inventory = ServerInventory.login(login_host, login_account, login_password)
 
-print("Getting power state...")
-power_state = server_inventory.get_power_state()
-print(json.dumps(power_state, indent=4, sort_keys=True))
+print("Info...")
+info = server_inventory.get_summary()
+print(json.dumps(info, indent=4, sort_keys=True))
 
 server_inventory.logout()
 

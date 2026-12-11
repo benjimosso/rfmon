@@ -49,7 +49,7 @@ class MainScreen(Screen):
 
     def compose(self) -> ComposeResult:
         s = self.summary
-        tag = s.get("service_tag") or s.get("serial") or "?"
+        tag = s.get("serial") or "?"
         yield Header()
         yield Static(
             f"{s.get('brand') or '?'}  │  {s.get('model') or '?'}  │  Serial / Service tag: {tag} | Power State: {s.get('power_state') or '?'}",
