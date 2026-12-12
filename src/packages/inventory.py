@@ -94,6 +94,7 @@ class ServerInventory:
                 self._get(self.system_path)
                 .get("Oem", {})
                 .get("Dell", {})
+                .get("DellSystem", {})
                 .get("SystemGeneration")
             )
         # We will wait for HPE to implement this in the future, but for now we can return None
@@ -139,8 +140,16 @@ class ServerInventory:
 
     def get_memory(self):
         return self._cached(
-            "memory", lambda: self._collection(f"{self.system_path}/Memory")
+            "memory",
+            lambda: [self._normalize_memory(m)
+                     for m in self._collection(f"{self.system_path}/Memory")
+                     if not self._is_empty_slot(m)],
         )
+
+    @staticmethod
+    def _is_empty_slot(m: dict) -> bool:
+        """iLO lists every DIMM slot; empty ones are Absent with 0 MiB."""
+        return (m.get("Status") or {}).get("State") == "Absent" or m.get("CapacityMiB") == 0
 
     def get_cpus(self):
         return self._cached(
@@ -164,6 +173,27 @@ class ServerInventory:
         d["VendorPartNumber"] = dell_part_number(raw) if self.vendor == DELL else raw
         return d
 
+    def _normalize_memory(self, m: dict) -> dict:
+        """Add VendorPartNumber (the server maker's PN) and tidy the raw keys.
+
+        PartNumber is the DIMM maker's number (e.g. Samsung M393A2K43DB3-CWE).
+        HPE puts its own number in Oem.Hpe.PartNumber (e.g. P11443-091), or
+        "Unknown" for DIMMs that are not HPE-branded. Dell's Redfish only gives
+        the maker's number on most iDRACs; dell_part_number() leaves those
+        untouched and extracts the 6-character Dell PN when a PPID shows up.
+        """
+        oem_hpe = (m.get("Oem") or {}).get("Hpe") or {}
+        m["PartNumber"] = self._clean(m.get("PartNumber"))  # iLO pads with spaces
+        m["Manufacturer"] = self._clean(m.get("Manufacturer")) or self._clean(oem_hpe.get("VendorName"))
+        if self.vendor == HPE:
+            hpe_pn = self._clean(oem_hpe.get("PartNumber"))
+            m["VendorPartNumber"] = None if hpe_pn == "Unknown" else hpe_pn
+        elif self.vendor == DELL:
+            m["VendorPartNumber"] = dell_part_number(m["PartNumber"])
+        else:
+            m["VendorPartNumber"] = m["PartNumber"]
+        return m
+
     # convert CapacityBytes to GB or TB for display purposes
     def _normalize_drive_capacity(self, d: dict) -> dict:
         capacity_bytes = d.get("CapacityBytes")
@@ -174,26 +204,84 @@ class ServerInventory:
                 d["Capacity"] = f"{capacity_bytes / 1_000_000_000:.2f} GB"
         return d
 
-    # I may have to also check on HP and handle Dell >= 14 differently, but for now this is a start
-    def get_network_interfaces(self):
-        system_generation = self._get_system_generation()
-        if (
-            self.vendor == DELL
-            and system_generation
-            and system_generation.startswith("14")
-        ):
-            # For Dell Generation 14 systems, the NetworkAdapters endpoint is under the system path
-            return self._cached(
-                "network_interfaces",
-                lambda: self._collection(f"{self.system_path}/NetworkAdapters"),
-            )
-        else:
-            # For other systems, the NetworkAdapters endpoint may be under the chassis path
-            chassis_path = self._first_member("/redfish/v1/Chassis")
-            return self._cached(
-                "network_interfaces",
-                lambda: self._collection(f"{chassis_path}/NetworkAdapters"),
-            )
+    def get_network_adapters(self):
+        """Network adapters from both places Redfish lists them.
+
+        Chassis/<id>/NetworkAdapters is the DMTF standard (Dell, and HPE iLO 6+).
+        On HPE iLO 5 it only lists cards whose firmware supports that model, so
+        e.g. the 331i LOM and the Intel I350 OCP card are missing there; HPE's
+        OEM Systems/<id>/BaseNetworkAdapters has them. That path was deprecated
+        in iLO 6 v1.10, so it may 404. We read both and merge, matching a Base
+        card to a Chassis card by name (serials differ between the two).
+        """
+        def fetch():
+            try:
+                adapters = [self._from_chassis_adapter(a) for a in
+                            self._collection(f"{self.chassis_path}/NetworkAdapters")]
+            except RedfishError:
+                if self.vendor != HPE:
+                    raise
+                adapters = []
+            if self.vendor == HPE:
+                try:
+                    base = self._collection(f"{self.system_path}/BaseNetworkAdapters")
+                except RedfishError:
+                    base = []  # removed on newer iLO 6 / iLO 7
+                by_model = {a["Model"]: a for a in adapters if a["Model"]}
+                for raw in base:
+                    b = self._from_base_adapter(raw)
+                    match = by_model.get(b["Model"])
+                    if match is None:
+                        adapters.append(b)
+                        continue
+                    for key in ("Location", "Firmware", "Health"):
+                        match[key] = match[key] or b[key]
+                    match["AltPartNumber"] = b["PartNumber"]
+                    match["Source"] = "Chassis+Base"
+            return adapters
+
+        return self._cached("network_adapters", fetch)
+
+    @staticmethod
+    def _clean(value):
+        """Strip padding and turn placeholder strings into None."""
+        if isinstance(value, str):
+            value = value.strip()
+            if value in ("", "N/A"):
+                return None
+        return value
+
+    def _from_chassis_adapter(self, a: dict) -> dict:
+        ctrl = (a.get("Controllers") or [{}])[0]
+        location = ((ctrl.get("Location") or {}).get("PartLocation") or {}).get("ServiceLabel")
+        part = self._clean(a.get("PartNumber"))
+        if self.vendor == DELL:
+            part = dell_part_number(part)
+            location = location or a.get("Id")  # e.g. "NIC.Slot.1"
+        return {
+            "Model": self._clean(a.get("Model")) or self._clean(a.get("Name")),
+            "Location": self._clean(location),
+            "PartNumber": part,
+            "AltPartNumber": None,
+            "SerialNumber": self._clean(a.get("SerialNumber")),
+            "Firmware": self._clean(ctrl.get("FirmwarePackageVersion")),
+            "Health": (a.get("Status") or {}).get("Health"),
+            "Source": "Chassis",
+            "Raw": a,
+        }
+
+    def _from_base_adapter(self, a: dict) -> dict:
+        return {
+            "Model": self._clean(a.get("Name")),  # Base has no Model; Name holds it
+            "Location": self._clean(a.get("Location")),
+            "PartNumber": self._clean(a.get("PartNumber")),
+            "AltPartNumber": None,
+            "SerialNumber": self._clean(a.get("SerialNumber")),
+            "Firmware": self._clean(((a.get("Firmware") or {}).get("Current") or {}).get("VersionString")),
+            "Health": (a.get("Status") or {}).get("Health"),
+            "Source": "Base",
+            "Raw": a,
+        }
 
     def get_power_supplies(self):
         def fetch():
