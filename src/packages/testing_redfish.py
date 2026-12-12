@@ -22,6 +22,10 @@ server_inventory = ServerInventory.login(login_host, login_account, login_passwo
 print("Info...")
 info = server_inventory.get_summary()
 print(json.dumps(info, indent=4, sort_keys=True))
+network_adapters = server_inventory.get_network_adapters()
+print("Network Adapters...")
+print(json.dumps(network_adapters, indent=4, sort_keys=True))
+
 
 server_inventory.logout()
 
