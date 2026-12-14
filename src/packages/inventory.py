@@ -298,16 +298,15 @@ class ServerInventory:
     def get_raid_controllers(self):
         """One entry per storage controller.
 
-        HPE iLO puts the controller details (Model, PartNumber, SerialNumber,
-        FirmwareVersion, Location...) under Storage/<id>/Controllers/<n>; the
-        Storage/<id> resource itself only has the name. For HPE we follow that
-        link and fall back to the Storage resource when it is missing or fails.
-        Other vendors return the Storage resources as before.
+        Both iLO and iDRAC list the controllers under
+        Storage/<id>/Controllers/<n>; the Storage/<id> resource itself only
+        has the name. HPE puts Model, PartNumber, SerialNumber... directly on
+        the controller. Dell leaves PartNumber/SerialNumber off the controller
+        and keeps them in its Assembly resource, so for Dell we merge that in.
+        Falls back to the Storage resource when the link is missing or fails.
         """
         def fetch():
             storages = self._collection(f"{self.system_path}/Storage")
-            if self.vendor != HPE:
-                return storages
             controllers = []
             for storage in storages:
                 link = (storage.get("Controllers") or {}).get("@odata.id")
@@ -315,7 +314,41 @@ class ServerInventory:
                     found = self._collection(link) if link else []
                 except RedfishError:
                     found = []
+                if self.vendor == DELL:
+                    found = [self._with_dell_assembly(c) for c in found]
                 controllers += found or [storage]
             return controllers
 
         return self._cached("raid_controllers", fetch)
+
+    def _with_dell_assembly(self, ctrl: dict) -> dict:
+        """Fill PartNumber, SerialNumber etc. from the controller's Assembly.
+
+        iDRAC's Assembly holds a list of Assemblies (normally one, the FRU);
+        the serial (a PPID like CNFCP0081N038W) is only in
+        Oem.Dell.DellAssembly.SerialNumber. Keys already set on the
+        controller win; Storage controllers without an Assembly (e.g. some
+        BOSS/AHCI) are returned unchanged.
+        """
+        link = (ctrl.get("Assembly") or {}).get("@odata.id")
+        if not link:
+            return ctrl
+        try:
+            assemblies = self._get(link).get("Assemblies") or []
+        except RedfishError:
+            return ctrl
+        if not assemblies:
+            return ctrl
+        a = assemblies[0]
+        dell = ((a.get("Oem") or {}).get("Dell") or {}).get("DellAssembly") or {}
+        found = {
+            "PartNumber": dell_part_number(self._clean(a.get("PartNumber"))),
+            "SerialNumber": self._clean(a.get("SerialNumber")) or self._clean(dell.get("SerialNumber")),
+            "EngineeringChangeLevel": self._clean(a.get("EngineeringChangeLevel")),
+            "ProductionDate": self._clean(a.get("ProductionDate")),
+            "AssemblyModel": self._clean(a.get("Model")),
+        }
+        for key, value in found.items():
+            if value and not self._clean(ctrl.get(key)):
+                ctrl[key] = value
+        return ctrl
