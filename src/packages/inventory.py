@@ -296,6 +296,26 @@ class ServerInventory:
         return self._cached("power_supplies", fetch)
 
     def get_raid_controllers(self):
-        return self._cached(
-            "raid_controllers", lambda: self._collection(f"{self.system_path}/Storage")
-        )
+        """One entry per storage controller.
+
+        HPE iLO puts the controller details (Model, PartNumber, SerialNumber,
+        FirmwareVersion, Location...) under Storage/<id>/Controllers/<n>; the
+        Storage/<id> resource itself only has the name. For HPE we follow that
+        link and fall back to the Storage resource when it is missing or fails.
+        Other vendors return the Storage resources as before.
+        """
+        def fetch():
+            storages = self._collection(f"{self.system_path}/Storage")
+            if self.vendor != HPE:
+                return storages
+            controllers = []
+            for storage in storages:
+                link = (storage.get("Controllers") or {}).get("@odata.id")
+                try:
+                    found = self._collection(link) if link else []
+                except RedfishError:
+                    found = []
+                controllers += found or [storage]
+            return controllers
+
+        return self._cached("raid_controllers", fetch)
