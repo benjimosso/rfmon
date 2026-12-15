@@ -352,3 +352,93 @@ class ServerInventory:
             if value and not self._clean(ctrl.get(key)):
                 ctrl[key] = value
         return ctrl
+
+
+    def get_pcie_devices(self) -> list:
+        """Return a list of PCIe devices.
+
+        iDRAC lists them on the System resource as an array of links
+        (Systems/<id>.PCIeDevices = [{"@odata.id": ...}, ...]). iLO has no
+        such array; Chassis/1.PCIeDevices is a single link to a collection
+        (/redfish/v1/Chassis/1/PCIeDevices) whose Members are the devices.
+
+        Each device gets a "Location" key (see _dell_pcie_location and
+        _hpe_pcie_locations for where each vendor keeps it).
+        """
+        def fetch_dell():
+            links = self._get(self.system_path).get("PCIeDevices") or []
+            devices = [self._get(l["@odata.id"]) for l in links if l.get("@odata.id")]
+            for d in devices:
+                d["Location"] = self._dell_pcie_location(d)
+            return devices
+
+        def fetch_hpe():
+            link = (self._get(self.chassis_path).get("PCIeDevices") or {}).get("@odata.id")
+            devices = self._collection(link) if link else []
+            locations = self._hpe_pcie_locations()
+            for d in devices:
+                found = locations.get(self._clean(d.get("Name")) or "") or []
+                d["Location"] = found.pop(0) if found else None
+            return devices
+
+        def clean(devices):
+            for d in devices:
+                for key in ("Name", "Model", "PartNumber", "SerialNumber", "Manufacturer", "FirmwareVersion"):
+                    d[key] = self._clean(d.get(key))
+            return devices
+
+        if self.vendor == DELL:
+            return self._cached("pcie_devices", lambda: clean(fetch_dell()))
+        if self.vendor == HPE:
+            return self._cached("pcie_devices", lambda: clean(fetch_hpe()))
+        return []
+
+    def _dell_pcie_location(self, device: dict) -> str | None:
+        """Slot of a Dell PCIe device, e.g. "Slot 2" or "Integrated RAID 1".
+
+        Uses the standard Slot.Location label when iDRAC fills it. Otherwise
+        reads the device's FQDD (Oem.Dell.DellPCIeFunction.Id on its first
+        PCIe function), e.g. NIC.Slot.2-1 -> "Slot 2",
+        RAID.Integrated.1-1 -> "Integrated RAID 1".
+        """
+        slot = device.get("Slot") or {}
+        label = self._clean(
+            ((slot.get("Location") or {}).get("PartLocation") or {}).get("ServiceLabel")
+        )
+        if label:
+            return label
+
+        link = (device.get("PCIeFunctions") or {}).get("@odata.id")
+        try:
+            functions = self._get(link).get("Members", []) if link else []
+            func = self._get(functions[0]["@odata.id"]) if functions else {}
+        except RedfishError:
+            return None
+        fqdd = self._clean(
+            ((func.get("Oem") or {}).get("Dell") or {}).get("DellPCIeFunction", {}).get("Id")
+        )
+        match = re.match(r"([^.]+)\.(Slot|Integrated|Embedded)\.(\d+)", fqdd or "")
+        if not match:
+            return fqdd
+        kind, where, number = match.groups()
+        return f"Slot {number}" if where == "Slot" else f"{where} {kind} {number}"
+
+    def _hpe_pcie_locations(self) -> dict[str, list[str]]:
+        """Map device name -> its slots, from iLO's Systems/1/PCIDevices.
+
+        iLO's Chassis PCIeDevices carry no slot, and nothing links them to
+        the HPE PCIDevices resource that does (LocationString: "Slot 1",
+        "Embedded LOM 1"...), so we match by Name. PCIDevices has one entry
+        per function, so repeats of a location are dropped; two identical
+        cards give two locations, handed out in order.
+        """
+        try:
+            entries = self._collection(f"{self.system_path}/PCIDevices")
+        except RedfishError:
+            return {}
+        locations = {}
+        for e in entries:
+            name, where = self._clean(e.get("Name")), self._clean(e.get("LocationString"))
+            if name and where and where not in locations.setdefault(name, []):
+                locations[name].append(where)
+        return locations

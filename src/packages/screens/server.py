@@ -25,6 +25,8 @@ SECTIONS = {
                                                ("Part #", "PartNumber"), ("Serial #", "SerialNumber"), ("Type", "PowerSupplyType"), ("Capacity W", "PowerCapacityWatts")]),
     "raid_controllers": ("get_raid_controllers", [("Name", "Name"), ("Model", "Model"),
                                                    ("Part #", "PartNumber"), ("Serial #", "SerialNumber")]),
+    "pcie_devices": ("get_pcie_devices", [("Name", "Name"), ("Location", "Location"), ("Model", "Model"),
+                                          ("Part #", "PartNumber"), ("Serial #", "SerialNumber")]),
 }
 
 MENU = [
@@ -34,6 +36,7 @@ MENU = [
     Option("Network Adapters", id="network_adapters"),
     Option("Power Supplies", id="power_supplies"),
     Option("RAID Controllers", id="raid_controllers"),
+    Option("PCIe Devices", id="pcie_devices"),
     None,  # separator
     Option("Refresh", id="refresh"),
     Option("Logout", id="logout"),
@@ -43,7 +46,8 @@ MENU = [
 class MainScreen(Screen):
     """Summary bar, section menu and one reusable DataTable."""
 
-    BINDINGS = [("r", "refresh", "Refresh"), ("ctrl+l", "logout", "Logout")]
+    BINDINGS = [("r", "refresh", "Refresh"), ("c", "copy_cell", "Copy cell"),
+                ("ctrl+l", "logout", "Logout")]
 
     def __init__(self, summary: dict) -> None:
         super().__init__()
@@ -60,7 +64,7 @@ class MainScreen(Screen):
         )
         with Horizontal(id="body"):
             yield OptionList(*MENU, id="menu")
-            yield DataTable(id="content", zebra_stripes=True, cursor_type="row")
+            yield DataTable(id="content", zebra_stripes=True, cursor_type="cell")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -82,6 +86,26 @@ class MainScreen(Screen):
         if self.current_section:
             self.show_section(self.current_section)
         self.notify("Cache cleared.")
+
+    # DataTable can't be mouse-selected like the summary Static, so copy the
+    # cell under the cursor instead: press "c", or click / Enter on a cell
+    # that already has the cursor (DataTable sends CellSelected for both).
+    def action_copy_cell(self) -> None:
+        table = self.query_one("#content", DataTable)
+        if table.row_count:
+            self._copy(table.get_cell_at(table.cursor_coordinate))
+
+    @on(DataTable.CellSelected, "#content")
+    def cell_selected(self, event: DataTable.CellSelected) -> None:
+        self._copy(event.value)
+
+    def _copy(self, value) -> None:
+        text = str(value).strip()
+        if not text:
+            self.notify("Cell is empty.", severity="warning")
+            return
+        self.app.copy_to_clipboard(text)
+        self.notify(f"Copied: {text}")
 
     @work(exclusive=True, group="section")
     async def show_section(self, section: str) -> None:
