@@ -119,7 +119,10 @@ class ServerInventory:
 
     # components
     def get_power_state(self):
-        return self._get(self.chassis_path).get("PowerState")
+        # The system is what ComputerSystem.Reset acts on, so read it first;
+        # the chassis is only a fallback (some emulators never update it).
+        return (self._get(self.system_path).get("PowerState")
+                or self._get(self.chassis_path).get("PowerState"))
 
     def get_summary(self) -> dict:
         d = self._get(self.system_path)

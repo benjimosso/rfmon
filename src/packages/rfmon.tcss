@@ -41,3 +41,38 @@ LoginScreen {
     height: 1fr;
     border: round $primary;
 }
+
+/* Dialogs (power menu, confirm) */
+PowerMenuScreen, ConfirmScreen {
+    align: center middle;
+}
+.dialog {
+    width: 64;
+    height: auto;
+    padding: 1 2;
+    border: thick $warning;
+    background: $surface;
+}
+.dialog_title {
+    text-style: bold;
+    margin-bottom: 1;
+}
+.dialog_hint {
+    color: $text-muted;
+    margin-top: 1;
+}
+#power_options {
+    height: auto;
+    max-height: 14;
+}
+#confirm_input {
+    margin: 1 0;
+}
+.dialog_buttons {
+    height: auto;
+    align-horizontal: right;
+    margin-top: 1;
+}
+.dialog_buttons Button {
+    margin-left: 2;
+}

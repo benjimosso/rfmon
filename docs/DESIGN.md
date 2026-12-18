@@ -20,10 +20,12 @@ A Textual TUI that logs in to a server's BMC (iDRAC, iLO) over Redfish and shows
 ```
 src/packages/
 ├── main.py              # App: holds self.inventory, logs out on unmount
-├── inventory.py         # ServerInventory: all Redfish access, no Textual imports
+├── inventory.py         # ServerInventory: read-only Redfish access, no Textual imports
+├── actions.py           # ServerActions: everything that changes the server, no Textual imports
 ├── screens/
 │   ├── login.py         # LoginScreen
-│   └── server.py        # MainScreen
+│   ├── server.py        # MainScreen
+│   └── dialogs.py       # PowerMenuScreen, ConfirmScreen (modals)
 ├── rfmon.tcss           # styles
 └── testing_redfish.py   # scratch script; should import ServerInventory
 ```
@@ -86,6 +88,63 @@ SECTIONS = {
                               ("Capacity", "CapacityBytes"), ("Type", "MediaType")]),
 }
 ```
+
+## Actions (changing the server)
+
+### Design
+
+- **`actions.py` holds `ServerActions`**, which wraps the same logged-in client as `ServerInventory`.
+  Reading and changing stay in separate files, so read-only code can't change a server by accident.
+- **`_post()` / `_patch()` helpers** accept 200/201/202/204. Anything else raises `RedfishError` with the
+  BMC's own message (`error.@Message.ExtendedInfo[0].Message`). A 403 gets its own message: the account
+  can log in but lacks the privilege to make changes.
+- **Action URLs and allowed values come from the server, not from code.** For example,
+  `Actions["#ComputerSystem.Reset"]["target"]` and `ResetType@Redfish.AllowableValues`, or the
+  `@Redfish.ActionInfo` resource when the values aren't listed inline. The menu only shows what this server
+  supports, and Dell vs HPE paths need no special cases.
+- **PATCH sends `If-Match`** with the resource's `@odata.etag` when it has one (some BMCs require it).
+- **Every action clears the inventory cache**, since cached sections may describe the old state.
+- **Confirmation:** every power action goes through `ConfirmScreen`. Actions that cut power or interrupt the OS
+  without asking it (`DANGEROUS_RESETS`: ForceOff, ForceRestart, PowerCycle, FullPowerCycle, Nmi) also require
+  typing the serial number. That proves you're on the right server. The identify LED needs no confirmation.
+- **After a power action**, the summary bar polls `PowerState` (every 3 s, up to 60 s) until it reaches the
+  expected state. The poll runs in its own worker group, so other actions don't cancel it.
+- **Power state is read from the system resource**, falling back to the chassis. `ComputerSystem.Reset` acts
+  on the system, and some emulators never update the chassis.
+- **Async tasks (not needed yet):** long actions answer 202 with a task URL (`TaskService/Tasks/...`;
+  Dell calls them Jobs). Phase 3+ will need a worker that polls it and shows progress.
+
+### Roadmap
+
+**Phase 1: basics and safe actions** ✅
+- [x] `ServerActions`, request helpers, action discovery, `ConfirmScreen`
+- [x] Identify LED on/off (`LocationIndicatorActive`, or `IndicatorLED` Lit/Off on older firmware) — key `i`
+- [x] Power: whatever `ComputerSystem.Reset` lists (On, GracefulShutdown, GracefulRestart, ForceOff,
+      ForceRestart, PowerCycle, PushPowerButton, Nmi, …) — key `p`
+
+**Phase 2: health and logs (read-only)**
+- [ ] Temperatures, fans, PSU power use (`Chassis/{id}/Thermal` + `Power`, or `ThermalSubsystem` +
+      `PowerSubsystem`), with an optional live refresh every few seconds
+- [ ] Event logs: Dell SEL + Lifecycle log, HPE IML + iLO event log (`LogServices`)
+- [ ] Firmware versions (`UpdateService/FirmwareInventory`)
+
+**Phase 3: boot and media**
+- [ ] One-time boot to PXE / CD / BIOS setup (`PATCH Boot`, `BootSourceOverrideEnabled: Once`)
+- [ ] Mount / eject an ISO by URL (`VirtualMedia` `InsertMedia` / `EjectMedia`). The path differs between
+      iDRAC9 versions (`Managers/...` vs `Systems/...`), so discover it.
+
+**Phase 4: configuration and maintenance (highest risk)**
+- [ ] Clear a log (`LogService.ClearLog`)
+- [ ] Reset the BMC (`Manager.Reset`)
+- [ ] Read BIOS settings, later change them (`Bios/Settings`, applied at next reboot; names differ per vendor)
+- [ ] Vendor extras: Dell SupportAssist collection, HPE AHS download
+- [ ] Firmware update (`SimpleUpdate` / multipart upload), last, with the most safeguards
+
+### Testing actions
+
+- Unit tests (`tests/test_actions.py`) use a fake client that records POST/PATCH calls.
+- The local emulator supports Reset and PATCH, so phases 1 and 3 can be developed against it.
+- Try new actions on a lab server, never production first.
 
 ## Rules to remember
 
