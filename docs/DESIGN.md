@@ -122,11 +122,16 @@ SECTIONS = {
 - [x] Power: whatever `ComputerSystem.Reset` lists (On, GracefulShutdown, GracefulRestart, ForceOff,
       ForceRestart, PowerCycle, PushPowerButton, Nmi, …) — key `p`
 
-**Phase 2: health and logs (read-only)**
-- [ ] Temperatures, fans, PSU power use (`Chassis/{id}/Thermal` + `Power`, or `ThermalSubsystem` +
-      `PowerSubsystem`), with an optional live refresh every few seconds
-- [ ] Event logs: Dell SEL + Lifecycle log, HPE IML + iLO event log (`LogServices`)
-- [ ] Firmware versions (`UpdateService/FirmwareInventory`)
+**Phase 2: health and logs (read-only)** ✅
+- [x] Temperatures, fans, power use (`Chassis/{id}/Thermal` + `Power`; when those are gone, as on
+      iDRAC 10 / iLO 7, the `Chassis/{id}/Sensors` collection filtered by `ReadingType`). Sensor readings
+      are never cached. Key `l` toggles a live refresh every 5 s for these sections.
+- [x] Event logs: every `LogService` under the system and the manager, merged newest first, at most
+      `MAX_LOG_ENTRIES` (200) per log. Dell keeps SEL + Lifecycle log under the manager (the system has none);
+      HPE has IML, SL, Event under the system and IEL under the manager. Paging follows `nextLink` and stops
+      at the first page that fails. Entries without `Message` (iLO Event log) show `MessageId` + args.
+- [x] Firmware versions (`UpdateService/FirmwareInventory`), skipping iDRAC's `Previous-*` / `Available-*`
+      rollback and staging images
 
 **Phase 3: boot and media**
 - [ ] One-time boot to PXE / CD / BIOS setup (`PATCH Boot`, `BootSourceOverrideEnabled: Once`)

@@ -12,3 +12,6 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Do not track testing_redfish.py as it is a temporary file used for testing and debugging purposes.
+src/packages/testing_redfish.py
