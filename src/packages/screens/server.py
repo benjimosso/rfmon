@@ -1,5 +1,7 @@
 import asyncio
 
+from rich.text import Text
+
 from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import Horizontal
@@ -12,6 +14,7 @@ from screens.dialogs import ConfirmScreen, PowerMenuScreen
 
 POWER_POLL_SECONDS = 3
 POWER_POLL_TIMEOUT = 60
+LIVE_REFRESH_SECONDS = 5
 
 # section id -> (ServerInventory method name, [(column header, Redfish key), ...])
 SECTIONS = {
@@ -33,7 +36,21 @@ SECTIONS = {
                                                    ("Part #", "PartNumber"), ("Serial #", "SerialNumber")]),
     "pcie_devices": ("get_pcie_devices", [("Name", "Name"), ("Location", "Location"), ("Model", "Model"),
                                           ("Part #", "PartNumber"), ("Serial #", "SerialNumber")]),
+    "temperatures": ("get_temperatures", [("Sensor", "Name"), ("Where", "Context"), ("°C", "Reading"),
+                                          ("Warn °C", "Warning"), ("Crit °C", "Critical"), ("Health", "Health")]),
+    "fans": ("get_fans", [("Fan", "Name"), ("Speed", "Reading"), ("Units", "Units"), ("Health", "Health")]),
+    "power_usage": ("get_power_usage", [("Name", "Name"), ("Now W", "Now W"), ("Avg W", "Avg W"),
+                                        ("Min W", "Min W"), ("Max W", "Max W"), ("Over", "Interval"),
+                                        ("Line V", "Line V"), ("Capacity W", "Capacity W"), ("Health", "Health")]),
+    "event_logs": ("get_event_logs", [("Created", "Created"), ("Log", "Log"), ("Severity", "Severity"),
+                                      ("Message", "Message"), ("Message ID", "MessageId")]),
+    "firmware": ("get_firmware", [("Component", "Name"), ("Version", "Version"), ("Location", "Location"),
+                                  ("Updateable", "Updateable"), ("Health", "Health")]),
 }
+
+# Sensor sections: never cached, and redrawn every LIVE_REFRESH_SECONDS while
+# live refresh (key "l") is on.
+LIVE_SECTIONS = {"temperatures", "fans", "power_usage"}
 
 MENU = [
     Option("Memory", id="memory"),
@@ -44,6 +61,12 @@ MENU = [
     Option("RAID Controllers", id="raid_controllers"),
     Option("PCIe Devices", id="pcie_devices"),
     None,  # separator
+    Option("Temperatures", id="temperatures"),
+    Option("Fans", id="fans"),
+    Option("Power Usage", id="power_usage"),
+    Option("Event Logs", id="event_logs"),
+    Option("Firmware", id="firmware"),
+    None,
     Option("Power…", id="power"),
     Option("Identify LED", id="identify"),
     None,
@@ -57,6 +80,7 @@ class MainScreen(Screen):
 
     BINDINGS = [("r", "refresh", "Refresh"), ("c", "copy_cell", "Copy cell"),
                 ("p", "power", "Power"), ("i", "identify", "Identify LED"),
+                ("l", "toggle_live", "Live refresh"),
                 ("ctrl+l", "logout", "Logout")]
 
     def __init__(self, summary: dict) -> None:
@@ -64,6 +88,7 @@ class MainScreen(Screen):
         self.summary = summary
         self.current_section: str | None = None
         self.actions: ServerActions | None = None
+        self.live_timer = None  # set while live refresh is on
 
     def _summary_text(self) -> str:
         s = self.summary
@@ -110,6 +135,22 @@ class MainScreen(Screen):
         self.refresh_power_state()
         self.notify("Cache cleared.")
 
+    def action_toggle_live(self) -> None:
+        if self.live_timer is not None:
+            self.live_timer.stop()
+            self.live_timer = None
+            self.notify("Live refresh off.")
+            return
+        self.live_timer = self.set_interval(LIVE_REFRESH_SECONDS, self._live_tick)
+        where = ", ".join(SECTIONS_LABELS[s] for s in sorted(LIVE_SECTIONS))
+        self.notify(f"Live refresh on: every {LIVE_REFRESH_SECONDS}s ({where}).")
+
+    def _live_tick(self) -> None:
+        # Skip a tick while a section is still loading, so slow BMCs don't
+        # pile up requests.
+        if self.current_section in LIVE_SECTIONS and not self.query_one("#content", DataTable).loading:
+            self.show_section(self.current_section, quiet=True)
+
     @work(exclusive=True, group="power_state")
     async def refresh_power_state(self) -> None:
         try:
@@ -138,22 +179,36 @@ class MainScreen(Screen):
         self.notify(f"Copied: {text}")
 
     @work(exclusive=True, group="section")
-    async def show_section(self, section: str) -> None:
+    async def show_section(self, section: str, quiet: bool = False) -> None:
+        """Fill the table with a section.
+
+        quiet=True (live refresh) skips the loading spinner, keeps the cursor
+        where it was, and doesn't pop an error toast every tick.
+        """
         method_name, columns = SECTIONS[section]
         table = self.query_one("#content", DataTable)
-        table.loading = True
+        if self.app.inventory is None:
+            return  # logged out while a live tick was pending
+        if not quiet:
+            table.loading = True
         try:
             rows = await asyncio.to_thread(getattr(self.app.inventory, method_name))
         except Exception as e:
-            self.notify(f"Failed to load {section}: {e}", severity="error")
+            if not quiet:
+                self.notify(f"Failed to load {section}: {e}", severity="error")
             return
         finally:
-            table.loading = False
+            if not quiet:
+                table.loading = False
+        same = quiet and self.current_section == section
+        cursor = table.cursor_coordinate
         self.current_section = section
         table.clear(columns=True)
         table.add_columns(*(header for header, _ in columns))
         for item in rows:
             table.add_row(*(_cell(item.get(key)) for _, key in columns))
+        if same and table.row_count:
+            table.move_cursor(row=min(cursor.row, table.row_count - 1), column=cursor.column)
 
     # --- actions -----------------------------------------------------------
     @work(exclusive=True, group="action")
@@ -233,6 +288,9 @@ class MainScreen(Screen):
     async def action_logout(self) -> None:
         from screens.login import LoginScreen  # local import: login.py imports this module
 
+        if self.live_timer is not None:
+            self.live_timer.stop()
+            self.live_timer = None
         inv, self.app.inventory = self.app.inventory, None
         if inv is not None:
             try:
@@ -242,5 +300,15 @@ class MainScreen(Screen):
         self.app.switch_screen(LoginScreen())
 
 
-def _cell(value) -> str:
-    return "" if value is None else str(value)
+SECTIONS_LABELS = {o.id: str(o.prompt) for o in MENU if o is not None}
+
+
+MAX_CELL_CHARS = 200
+
+
+def _cell(value) -> Text:
+    """Plain Text, so BMC strings like "[/var/log] full" aren't parsed as Rich markup."""
+    text = "" if value is None else str(value)
+    if len(text) > MAX_CELL_CHARS:
+        text = text[:MAX_CELL_CHARS - 1] + "…"
+    return Text(text)

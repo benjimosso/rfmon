@@ -1,12 +1,17 @@
 # inventory.py
 import json
 import re
+from datetime import datetime, timezone
 
 import redfish
 
 DELL = "dell"
 HPE = "hpe"
 UNKNOWN = "unknown"
+
+# Newest entries kept per log service. iDRAC's Lifecycle log can hold 500k
+# records; paging through all of them would take minutes.
+MAX_LOG_ENTRIES = 200
 
 
 class RedfishError(Exception):
@@ -105,6 +110,11 @@ class ServerInventory:
         if resp.status != 200:
             raise RedfishError(f"GET {path} returned {resp.status}")
         return resp.dict
+
+    def _manager_path(self) -> str:
+        if not hasattr(self, "_manager"):
+            self._manager = self._first_member("/redfish/v1/Managers")
+        return self._manager
 
     def _first_member(self, path) -> str:
         return self._get(path)["Members"][0]["@odata.id"]
@@ -445,3 +455,243 @@ class ServerInventory:
             if name and where and where not in locations.setdefault(name, []):
                 locations[name].append(where)
         return locations
+
+    # --- Phase 2: health, logs, firmware (read-only) -------------------------
+    # Sensor readings change all the time, so they are never cached: each call
+    # (and each live-refresh tick) reads the BMC again.
+
+    def _sensors(self, reading_type: str) -> list[dict]:
+        """Chassis/<id>/Sensors members of one ReadingType (newer BMCs).
+
+        Used when the deprecated Thermal / Power resources are gone (iDRAC
+        10, iLO 7). Returns [] when there is no Sensors collection either.
+        """
+        try:
+            sensors = self._collection(f"{self.chassis_path}/Sensors")
+        except RedfishError:
+            return []
+        return [s for s in sensors if s.get("ReadingType") == reading_type]
+
+    @staticmethod
+    def _present(item: dict) -> bool:
+        """iLO lists every possible sensor; missing ones are State Absent."""
+        return (item.get("Status") or {}).get("State") != "Absent"
+
+    def get_temperatures(self) -> list[dict]:
+        try:
+            temps = self._get(f"{self.chassis_path}/Thermal").get("Temperatures") or []
+        except RedfishError:
+            return [{
+                "Name": s.get("Name"), "Context": s.get("PhysicalContext"),
+                "Reading": s.get("Reading"),
+                "Warning": ((s.get("Thresholds") or {}).get("UpperCaution") or {}).get("Reading"),
+                "Critical": ((s.get("Thresholds") or {}).get("UpperCritical") or {}).get("Reading"),
+                "Health": (s.get("Status") or {}).get("Health"),
+            } for s in self._sensors("Temperature") if self._present(s)]
+        return [{
+            "Name": self._clean(t.get("Name")), "Context": t.get("PhysicalContext"),
+            "Reading": t.get("ReadingCelsius"),
+            "Warning": t.get("UpperThresholdNonCritical"),
+            "Critical": t.get("UpperThresholdCritical"),
+            "Health": (t.get("Status") or {}).get("Health"),
+        } for t in temps if self._present(t)]
+
+    def get_fans(self) -> list[dict]:
+        """Fan speeds. Dell reports RPM, HPE reports percent of max."""
+        try:
+            fans = self._get(f"{self.chassis_path}/Thermal").get("Fans") or []
+        except RedfishError:
+            return [{
+                "Name": s.get("Name"), "Reading": s.get("Reading"),
+                "Units": s.get("ReadingUnits"),
+                "Health": (s.get("Status") or {}).get("Health"),
+            } for s in self._sensors("Rotational") if self._present(s)]
+        return [{
+            "Name": self._clean(f.get("Name") or f.get("FanName")),
+            "Reading": f.get("Reading"),
+            "Units": "%" if f.get("ReadingUnits") == "Percent" else f.get("ReadingUnits"),
+            "Health": (f.get("Status") or {}).get("Health"),
+        } for f in fans if self._present(f)]
+
+    def get_power_usage(self) -> list[dict]:
+        """Whole-system draw first, then one row per power supply.
+
+        PowerControl gives the system's consumption plus min/avg/max over
+        IntervalInMin. Each PSU gives its input watts (Dell), or only its
+        LastPowerOutputWatts (HPE).
+        """
+        try:
+            power = self._get(f"{self.chassis_path}/Power")
+        except RedfishError:
+            return [{"Name": s.get("Name"), "Now W": s.get("Reading")}
+                    for s in self._sensors("Power") if self._present(s)]
+        rows = []
+        for pc in power.get("PowerControl") or []:
+            m = pc.get("PowerMetrics") or {}
+            interval = m.get("IntervalInMin")
+            rows.append({
+                "Name": self._clean(pc.get("Name")) or "System",
+                "Now W": pc.get("PowerConsumedWatts"),
+                "Avg W": m.get("AverageConsumedWatts"),
+                "Min W": m.get("MinConsumedWatts"),
+                "Max W": m.get("MaxConsumedWatts"),
+                "Interval": f"{interval} min" if interval else None,
+                "Capacity W": pc.get("PowerCapacityWatts") or None,
+                "Health": (pc.get("Status") or {}).get("Health"),
+            })
+        for i, psu in enumerate(power.get("PowerSupplies") or [], 1):
+            if not self._present(psu):
+                continue
+            name = self._clean(psu.get("Name"))
+            if not name or name == "HpeServerPowerSupply":  # iLO names every PSU this
+                name = f"PSU {i}"
+            rows.append({
+                "Name": name,
+                "Now W": psu.get("PowerInputWatts") or psu.get("LastPowerOutputWatts"),
+                "Line V": psu.get("LineInputVoltage"),
+                "Capacity W": psu.get("PowerCapacityWatts"),
+                "Health": (psu.get("Status") or {}).get("Health"),
+            })
+        return rows
+
+    def get_log_services(self) -> list[dict]:
+        """Every LogService on the system and the manager.
+
+        Dell keeps its SEL and Lifecycle log under the manager (the system
+        has none); HPE has IML, Security log and Event under the system and
+        the iLO event log (IEL) under the manager.
+        """
+        def fetch():
+            services = []
+            for parent in (self.system_path, self._manager_path()):
+                try:
+                    services += self._collection(f"{parent}/LogServices")
+                except RedfishError:
+                    continue
+            return services
+
+        return self._cached("log_services", fetch)
+
+    def _log_entries(self, service: dict) -> list[dict]:
+        """About MAX_LOG_ENTRIES of the newest entries, following nextLink pages.
+
+        A page that fails or comes back empty ends the walk: some BMCs (and
+        mockups) hand out nextLinks that don't resolve. When a log is paged
+        and lists oldest first (iLO), the first pages hold the *oldest*
+        entries, so we jump ahead with $skip to the last MAX_LOG_ENTRIES.
+        """
+        link = (service.get("Entries") or {}).get("@odata.id")
+        if not link:
+            return []
+        first = self._get(link)
+        members = first.get("Members") or []
+        total = first.get("Members@odata.count") or 0
+        if (first.get("Members@odata.nextLink") and total > MAX_LOG_ENTRIES
+                and len(members) >= 2 and _oldest_first(members)):
+            sep = "&" if "?" in link else "?"
+            try:
+                return self._walk_pages(f"{link}{sep}$skip={total - MAX_LOG_ENTRIES}", [])
+            except RedfishError:
+                pass  # BMC doesn't take $skip: fall back to the first pages
+        return self._walk_pages(first.get("Members@odata.nextLink"), list(members))
+
+    def _walk_pages(self, link, entries: list[dict]) -> list[dict]:
+        while link and len(entries) < MAX_LOG_ENTRIES:
+            try:
+                page = self._get(link)
+            except RedfishError:
+                if not entries:
+                    raise
+                break
+            members = page.get("Members") or []
+            if not members:
+                break
+            entries += members
+            link = page.get("Members@odata.nextLink")
+        return entries
+
+    def get_event_logs(self) -> list[dict]:
+        """All log services merged, newest first, one row per entry."""
+        def fetch():
+            rows = []
+            for svc in self.get_log_services():
+                log = self._clean(svc.get("Id")) or self._clean(svc.get("Name"))
+                try:
+                    entries = self._log_entries(svc)
+                except RedfishError:
+                    continue
+                # Some BMCs list oldest first (iLO), others newest first (iDRAC).
+                entries.sort(key=lambda e: _timestamp(e.get("Created")), reverse=True)
+                for e in entries[:MAX_LOG_ENTRIES]:
+                    rows.append({
+                        "Log": log,
+                        "Created": e.get("Created"),
+                        "Severity": e.get("Severity"),
+                        "Message": self._log_message(e),
+                        "MessageId": e.get("MessageId"),
+                        "Raw": e,
+                    })
+            rows.sort(key=lambda r: _timestamp(r["Created"]), reverse=True)
+            return rows
+
+        return self._cached("event_logs", fetch)
+
+    def _log_message(self, entry: dict) -> str | None:
+        """The entry's Message, or its MessageId and args when there's none.
+
+        iLO's Event log gives only e.g. "iLOEvents.3.15.iLORestServicesStarted"
+        with MessageArgs ["3.11", "2025-02-25"].
+        """
+        msg = self._clean(entry.get("Message"))
+        if msg:
+            return msg
+        msg_id = self._clean(entry.get("MessageId"))
+        if not msg_id:
+            return None
+        args = entry.get("MessageArgs") or []
+        name = msg_id.rsplit(".", 1)[-1]
+        return f"{name} ({', '.join(map(str, args))})" if args else name
+
+    def get_firmware(self) -> list[dict]:
+        """Installed firmware from UpdateService/FirmwareInventory.
+
+        iDRAC also lists the rollback images ("Previous-..." ids) and an
+        "Available-..." staging area; only installed versions are kept.
+        """
+        def fetch():
+            items = self._collection("/redfish/v1/UpdateService/FirmwareInventory")
+            rows = []
+            for f in items:
+                fid = f.get("Id") or ""
+                if fid.startswith(("Previous", "Available")):
+                    continue
+                oem_hpe = (f.get("Oem") or {}).get("Hpe") or {}
+                name = self._clean(f.get("Name")) or ""
+                rows.append({
+                    "Name": name.removesuffix(" Firmware Inventory") or None,  # iDRAC suffix
+                    "Version": self._clean(f.get("Version")),
+                    "Location": self._clean(oem_hpe.get("DeviceContext")) or self._dell_fw_location(fid),
+                    "Updateable": f.get("Updateable"),
+                    "Health": (f.get("Status") or {}).get("Health"),
+                })
+            return rows  # server order: iLO lists iLO and the System ROM first
+
+        return self._cached("firmware", fetch)
+
+    @staticmethod
+    def _dell_fw_location(fid: str) -> str | None:
+        """Component from an iDRAC id, e.g. "Installed-0-26.32.20.04__NIC.Slot" -> "NIC.Slot"."""
+        return fid.split("__", 1)[1] if "__" in fid else None
+
+
+def _oldest_first(entries: list[dict]) -> bool:
+    return _timestamp(entries[0].get("Created")) <= _timestamp(entries[-1].get("Created"))
+
+
+def _timestamp(value) -> datetime:
+    """Parse a Redfish timestamp for sorting; unparseable ones sort last."""
+    try:
+        ts = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
