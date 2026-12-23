@@ -2,6 +2,8 @@ import redfish
 import argparse
 import json
 from inventory import ServerInventory
+from actions import ServerActions
+
 
 parser = argparse.ArgumentParser(description="current state in testing mode.")
 parser.add_argument("-ip", help="iDRAC IP address", required=False)
@@ -18,13 +20,8 @@ login_account = args["u"]
 login_password = args["p"]
 
 server_inventory = ServerInventory.login(login_host, login_account, login_password)
-
-print("Info...")
-info = server_inventory.get_summary()
-print(json.dumps(info, indent=4, sort_keys=True))
-pcie_devices = server_inventory.get_pcie_devices()
-print("PCIe Devices...")
-
+actions = ServerActions(server_inventory)
+print(actions.reset_types())
 
 
 server_inventory.logout()
