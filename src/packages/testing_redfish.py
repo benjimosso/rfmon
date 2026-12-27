@@ -2,6 +2,8 @@ import redfish
 import argparse
 import json
 from inventory import ServerInventory
+from actions import ServerActions
+
 
 parser = argparse.ArgumentParser(description="current state in testing mode.")
 parser.add_argument("-ip", help="iDRAC IP address", required=False)
@@ -18,12 +20,6 @@ login_account = args["u"]
 login_password = args["p"]
 
 server_inventory = ServerInventory.login(login_host, login_account, login_password)
-
-print("Info...")
-info = server_inventory.get_summary()
-print(json.dumps(info, indent=4, sort_keys=True))
-idrac_ip = server_inventory.get_bmc_ip()
-print(f"iDRAC IP: {idrac_ip}")
 
 server_inventory.logout()
 
