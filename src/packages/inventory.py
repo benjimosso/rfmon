@@ -134,6 +134,20 @@ class ServerInventory:
         return (self._get(self.system_path).get("PowerState")
                 or self._get(self.chassis_path).get("PowerState"))
 
+    def get_bmc_ip(self) -> str | None:
+        """Return the BMC's first usable IPv4 address, or None if there isn't one."""
+        try:
+            interfaces = self._collection(f"{self._manager_path()}/EthernetInterfaces")
+        except (RedfishError, KeyError, IndexError):  # no usable Managers entry
+            return None
+
+        for nic in interfaces:
+            for ipv4 in nic.get("IPv4Addresses") or []:
+                address = ipv4.get("Address")
+                if address and address != "0.0.0.0":
+                    return address
+        return None
+
     def get_summary(self) -> dict:
         d = self._get(self.system_path)
         vendor = self.vendor
@@ -149,6 +163,7 @@ class ServerInventory:
             "serial": serial,
             "vendor": self.vendor,
             "power_state": self.get_power_state(),
+            "ip": self.get_bmc_ip(),
         }
 
     def get_memory(self):

@@ -22,10 +22,8 @@ server_inventory = ServerInventory.login(login_host, login_account, login_passwo
 print("Info...")
 info = server_inventory.get_summary()
 print(json.dumps(info, indent=4, sort_keys=True))
-pcie_devices = server_inventory.get_pcie_devices()
-print("PCIe Devices...")
-
-
+idrac_ip = server_inventory.get_bmc_ip()
+print(f"iDRAC IP: {idrac_ip}")
 
 server_inventory.logout()
 

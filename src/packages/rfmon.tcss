@@ -23,7 +23,7 @@ LoginScreen {
 
 /* Main screen */
 #summary_bar {
-    height: 3;
+    height: auto;
     padding: 1 2;
     background: $boost;
     text-style: bold;
