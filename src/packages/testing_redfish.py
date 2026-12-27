@@ -20,9 +20,6 @@ login_account = args["u"]
 login_password = args["p"]
 
 server_inventory = ServerInventory.login(login_host, login_account, login_password)
-actions = ServerActions(server_inventory)
-print(actions.reset_types())
-
 
 server_inventory.logout()
 

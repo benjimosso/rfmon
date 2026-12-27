@@ -93,7 +93,7 @@ class MainScreen(Screen):
     def _summary_text(self) -> str:
         s = self.summary
         return (
-            f"{s.get('brand') or '?'}  │  {s.get('model') or '?'}  │  "
+            f"IP: {s.get('ip') or '?'}  │  {s.get('brand') or '?'}  │  {s.get('model') or '?'}  │  "
             f"Serial / Service tag: {s.get('serial') or '?'}  │  Power State: {s.get('power_state') or '?'}"
         )
 
